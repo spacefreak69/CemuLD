@@ -915,16 +915,12 @@ namespace snd_core
 			sint32be* auxOutput = AXAux_GetOutputBuffer(AX_DEV_TV, 0, auxBus);
 			if (auxOutput == nullptr)
 			{
-				const char* fallback = std::getenv("CEMU_LEGO_AUDIO_AUX_FALLBACK");
-				if (fallback && std::strcmp(fallback, "1") == 0)
+				sint32be* auxInput = AXAux_GetRawInputBuffer(AX_DEV_TV, 0, auxBus);
+				if (auxInput != nullptr)
 				{
-					sint32be* auxInput = AXAux_GetRawInputBuffer(AX_DEV_TV, 0, auxBus);
-					if (auxInput != nullptr)
-					{
-						uint16 auxReturnVolume = __AXTVAuxReturnVolume[auxBus];
-						sint16 auxReturnDelta = 0;
-						AXAuxMix_MixProcessedAuxSamplesIntoOutput(auxInput, __AXMixBufferTV, sampleCount * AX_TV_CHANNEL_COUNT, &auxReturnVolume, auxReturnDelta);
-					}
+					uint16 auxReturnVolume = __AXTVAuxReturnVolume[auxBus];
+					sint16 auxReturnDelta = 0;
+					AXAuxMix_MixProcessedAuxSamplesIntoOutput(auxInput, __AXMixBufferTV, sampleCount * AX_TV_CHANNEL_COUNT, &auxReturnVolume, auxReturnDelta);
 				}
 				continue;
 			}
