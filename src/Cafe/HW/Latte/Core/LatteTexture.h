@@ -273,6 +273,11 @@ struct LatteTextureRelation
 	sint32 mipCount;
 	//sint32 xOffset;
 	sint32 yOffset;
+	// set for relations where subTexture starts inside a slice of baseTexture (non-zero yOffset)
+	// data is copied between the sub texture and its row range in the base texture whenever either side has newer GPU data
+	bool isOffsetRelation;
+	uint64 lastSyncedUpdate; // sub texture update counter at the last sync
+	uint64 lastSyncedBaseUpdate; // base texture update counter at the last sync
 };
 
 // used if external modules want to retrieve texture cache information
