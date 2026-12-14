@@ -580,7 +580,7 @@ VKRObjectDescriptorSet* VulkanRenderer::surfaceCopy_getOrCreateDescriptorSet(VkC
 	return vkObjDescriptorSet;
 }
 
-void VulkanRenderer::surfaceCopy_viaDrawcall(LatteTextureVk* srcTextureVk, sint32 texSrcMip, sint32 texSrcSlice, LatteTextureVk* dstTextureVk, sint32 texDstMip, sint32 texDstSlice, sint32 effectiveCopyWidth, sint32 effectiveCopyHeight)
+void VulkanRenderer::surfaceCopy_viaDrawcall(LatteTextureVk* srcTextureVk, sint32 texSrcMip, sint32 texSrcSlice, LatteTextureVk* dstTextureVk, sint32 texDstMip, sint32 texDstSlice, sint32 effectiveCopyWidth, sint32 effectiveCopyHeight, sint32 effectiveSrcX, sint32 effectiveSrcY, sint32 effectiveDstX, sint32 effectiveDstY)
 {
 	draw_endRenderPass();
 
@@ -641,8 +641,9 @@ void VulkanRenderer::surfaceCopy_viaDrawcall(LatteTextureVk* srcTextureVk, sint3
 	pushConstantData.vertexOffsets[6] = 1.0f;
 	pushConstantData.vertexOffsets[7] = -1.0f;
 
-	pushConstantData.srcTexelOffset[0] = 0;
-	pushConstantData.srcTexelOffset[1] = 0;
+	// the shader fetches source texel (gl_FragCoord.xy + srcTexelOffset), gl_FragCoord is relative to the destination origin
+	pushConstantData.srcTexelOffset[0] = effectiveSrcX - effectiveDstX;
+	pushConstantData.srcTexelOffset[1] = effectiveSrcY - effectiveDstY;
 
 	vkCmdPushConstants(m_state.currentCommandBuffer, copySurfacePipelineInfo->vkObjPipeline->pipeline_layout, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(pushConstantData), &pushConstantData);
 
@@ -651,21 +652,21 @@ void VulkanRenderer::surfaceCopy_viaDrawcall(LatteTextureVk* srcTextureVk, sint3
 	renderPassInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
 	renderPassInfo.renderPass = copySurfacePipelineInfo->vkObjRenderPass->m_renderPass;
 	renderPassInfo.framebuffer = vkObjFramebuffer->m_frameBuffer;
-	renderPassInfo.renderArea.offset = { 0, 0 };
+	renderPassInfo.renderArea.offset = { effectiveDstX, effectiveDstY };
 	renderPassInfo.renderArea.extent = { (uint32_t)effectiveCopyWidth, (uint32_t)effectiveCopyHeight };
 	renderPassInfo.clearValueCount = 0;
 
 	VkViewport viewport{};
-	viewport.x = 0;
-	viewport.y = (float)effectiveCopyHeight;
+	viewport.x = (float)effectiveDstX;
+	viewport.y = (float)(effectiveDstY + effectiveCopyHeight);
 	viewport.width = (float)effectiveCopyWidth;
 	viewport.height = (float)-effectiveCopyHeight;
 	viewport.minDepth = 0.0f;
 	viewport.maxDepth = 1.0f;
 
 	VkRect2D scissor;
-	scissor.offset.x = 0;
-	scissor.offset.y = 0;
+	scissor.offset.x = effectiveDstX;
+	scissor.offset.y = effectiveDstY;
 	scissor.extent.width = effectiveCopyWidth;
 	scissor.extent.height = effectiveCopyHeight;
 
@@ -820,6 +821,39 @@ void VulkanRenderer::surfaceCopy_copySurfaceWithFormatConversion(LatteTexture* s
 	}
 
 	surfaceCopy_viaDrawcall(srcTextureVk, texSrcMip, texSrcSlice, dstTextureVk, texDstMip, texDstSlice, effectiveCopyWidth, effectiveCopyHeight);
+}
+
+bool VulkanRenderer::surfaceCopy_copySurfaceRegionWithFormatConversion(LatteTexture* sourceTexture, sint32 srcMip, sint32 srcSlice, LatteTexture* destinationTexture, sint32 dstMip, sint32 dstSlice, sint32 srcX, sint32 srcY, sint32 dstX, sint32 dstY, sint32 width, sint32 height)
+{
+	LatteTextureVk* srcTextureVk = (LatteTextureVk*)sourceTexture;
+	LatteTextureVk* dstTextureVk = (LatteTextureVk*)destinationTexture;
+	if (srcTextureVk->isDepth == dstTextureVk->isDepth)
+		return false; // only depth<->color is handled here
+	if (!LatteTexture_doesEffectiveRescaleRatioMatch(srcTextureVk, srcMip, dstTextureVk, dstMip))
+		return false;
+	if (srcTextureVk->GetBPP() != dstTextureVk->GetBPP())
+		return false;
+	// scale to effective size
+	sint32 effectiveCopyWidth = width;
+	sint32 effectiveCopyHeight = height;
+	LatteTexture_scaleToEffectiveSize(sourceTexture, &effectiveCopyWidth, &effectiveCopyHeight, 0);
+	sint32 effectiveSrcX = srcX;
+	sint32 effectiveSrcY = srcY;
+	LatteTexture_scaleToEffectiveSize(sourceTexture, &effectiveSrcX, &effectiveSrcY, 0);
+	sint32 effectiveDstX = dstX;
+	sint32 effectiveDstY = dstY;
+	LatteTexture_scaleToEffectiveSize(destinationTexture, &effectiveDstX, &effectiveDstY, 0);
+	// make sure the region fits into both textures
+	sint32 srcEffectiveWidth, srcEffectiveHeight;
+	srcTextureVk->GetEffectiveSize(srcEffectiveWidth, srcEffectiveHeight, srcMip);
+	sint32 dstEffectiveWidth, dstEffectiveHeight;
+	dstTextureVk->GetEffectiveSize(dstEffectiveWidth, dstEffectiveHeight, dstMip);
+	if (effectiveSrcX + effectiveCopyWidth > srcEffectiveWidth || effectiveSrcY + effectiveCopyHeight > srcEffectiveHeight)
+		return false;
+	if (effectiveDstX + effectiveCopyWidth > dstEffectiveWidth || effectiveDstY + effectiveCopyHeight > dstEffectiveHeight)
+		return false;
+	surfaceCopy_viaDrawcall(srcTextureVk, srcMip, srcSlice, dstTextureVk, dstMip, dstSlice, effectiveCopyWidth, effectiveCopyHeight, effectiveSrcX, effectiveSrcY, effectiveDstX, effectiveDstY);
+	return true;
 }
 
 // called whenever a texture is destroyed
