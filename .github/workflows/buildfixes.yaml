@@ -1,0 +1,83 @@
+name: Build Cemu (audio and light fixes)
+
+on:
+  workflow_dispatch:
+
+env:
+  VCPKG_ROOT: "${{github.workspace}}/dependencies/vcpkg"
+  VCPKG_BINARY_SOURCES: 'clear;nuget,GitHub,readwrite'
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    steps:
+    - name: "Checkout repo"
+      uses: actions/checkout@v4
+
+    # This repo contains the .gitmodules file but not the submodule links themselves,
+    # so the dependencies are empty after checkout. Fetch the exact versions Cemu 2.6 uses.
+    - name: "Fetch dependencies"
+      shell: bash
+      run: |
+        fetch_dep() {
+          rm -rf "$1"
+          mkdir -p "$1"
+          git -C "$1" init -q
+          git -C "$1" remote add origin "$2"
+          if [ "$4" = "full" ]; then
+            git -C "$1" fetch -q origin "$3"
+          else
+            git -C "$1" fetch -q --depth 1 origin "$3"
+          fi
+          git -C "$1" checkout -q FETCH_HEAD
+        }
+        fetch_dep dependencies/Vulkan-Headers https://github.com/KhronosGroup/Vulkan-Headers 9b9fd871b08110cd8f0b74e721b03213d9cc3081
+        fetch_dep dependencies/ZArchive https://github.com/Exzap/ZArchive d2c717730092c7bf8cbb033b12fd4001b7c4d932
+        fetch_dep dependencies/cubeb https://github.com/mozilla/cubeb 2071354a69aca7ed6df3b4222e305746c2113f60
+        fetch_dep dependencies/imgui https://github.com/ocornut/imgui f65bcf481ab34cd07d3909aab1479f409fa79f2f
+        fetch_dep dependencies/vcpkg https://github.com/microsoft/vcpkg 5d4a3dc90c0b3773f3bac81bf41297b54328f471 full
+        # cubeb has its own submodules
+        git -C dependencies/cubeb submodule update --init --recursive --depth 1 || true
+        ls dependencies/vcpkg/bootstrap-vcpkg.bat
+    - name: Setup release mode parameters
+      run: |
+        echo "BUILD_MODE=release" | Out-File -FilePath $Env:GITHUB_ENV -Encoding utf8 -Append
+        echo "BUILD_FLAGS=" | Out-File -FilePath $Env:GITHUB_ENV -Encoding utf8 -Append
+    - name: "Setup cmake"
+      uses: jwlawson/actions-setup-cmake@v2
+      with:
+        cmake-version: '3.29.0'
+
+    - name: "Bootstrap vcpkg"
+      run: |
+        ./dependencies/vcpkg/bootstrap-vcpkg.bat
+    - name: 'Setup NuGet Credentials for vcpkg'
+      shell: 'bash'
+      run: |
+        `./dependencies/vcpkg/vcpkg.exe fetch nuget | tail -n 1` \
+        sources add \
+        -source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json" \
+        -storepasswordincleartext \
+        -name "GitHub" \
+        -username "${{ github.repository_owner }}" \
+        -password "${{ secrets.GITHUB_TOKEN }}"
+        `./dependencies/vcpkg/vcpkg.exe fetch nuget | tail -n 1` \
+        setapikey "${{ secrets.GITHUB_TOKEN }}" \
+        -source "https://nuget.pkg.github.com/${{ github.repository_owner }}/index.json"
+    - name: "cmake"
+      run: |
+        mkdir -p build
+        cd build
+        cmake .. ${{ env.BUILD_FLAGS }} -DCMAKE_BUILD_TYPE=${{ env.BUILD_MODE }} -DVCPKG_INSTALL_OPTIONS="--clean-after-build"
+    - name: "Build Cemu"
+      run: |
+        cd build
+        cmake --build . --config ${{ env.BUILD_MODE }}
+    - name: Prepare artifact
+      run: Rename-Item bin/Cemu_release.exe Cemu.exe
+
+    - name: Upload artifact
+      uses: actions/upload-artifact@v4
+      with:
+        name: cemu-bin-windows-x64
+        path: ./bin/Cemu.exe
