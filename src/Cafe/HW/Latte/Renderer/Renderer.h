@@ -115,6 +115,17 @@ public:
 	// surface copy
 	virtual void surfaceCopy_copySurfaceWithFormatConversion(LatteTexture* sourceTexture, sint32 srcMip, sint32 srcSlice, LatteTexture* destinationTexture, sint32 dstMip, sint32 dstSlice, sint32 width, sint32 height) = 0;
 
+	// depth<->color copy of a rectangle. Coordinates and size are in original (unscaled) texels. Returns false if not supported
+	virtual bool surfaceCopy_copySurfaceRegionWithFormatConversion(LatteTexture* sourceTexture, sint32 srcMip, sint32 srcSlice, LatteTexture* destinationTexture, sint32 dstMip, sint32 dstSlice, sint32 srcX, sint32 srcY, sint32 dstX, sint32 dstY, sint32 width, sint32 height)
+	{
+		if (srcX == 0 && srcY == 0 && dstX == 0 && dstY == 0)
+		{
+			surfaceCopy_copySurfaceWithFormatConversion(sourceTexture, srcMip, srcSlice, destinationTexture, dstMip, dstSlice, width, height);
+			return true;
+		}
+		return false;
+	}
+
 	// buffer cache
 	virtual void bufferCache_init(const sint32 bufferSize) = 0;
 	virtual void bufferCache_upload(uint8* buffer, sint32 size, uint32 bufferOffset) = 0;
